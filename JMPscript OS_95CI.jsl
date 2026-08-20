@@ -1,0 +1,85 @@
+﻿/*""" Add t-YEARS OVERALL SURVIVAL (95% Confidence Interval) to Survival platform
+
+Author: Lorenzo GHERZI
+Creation Date: 2025-05-17
+Creation JMP Version: JMP Pro 18.2.0
+
+	
+"""*/
+
+
+Names Default To Here(1);
+
+add_survival_table = function({platform_ref}, {Default Local},
+
+	rep = Report(platform_ref);
+	dt = platform_ref << Get Data Table;
+
+	// PARAMETRI DELLA PIATTAFORMA SOPRAVVIVENZA
+	ycol = "Suivi_M"; // Colonna tempo di sopravvivenza
+	grouping_col = "sH/sHNW"; // Colonna di gruppo
+	
+	Summarize(dt, groups = By(Eval(grouping_col)));
+
+	// INTERVALLI TEMPORALI (in mesi)
+	steps = Eval List({60});
+	step_labels = {};
+	For Each({s}, steps,
+		Insert Into(step_labels, Char(s))
+	);
+
+	// Colonna dei tempi
+	tb_results = Table Box(
+		String Col Box("Years", step_labels)
+	);
+
+	// Aggiungi colonna per ogni gruppo con errore standard
+	For(i = 1, i <= N Items(groups), i++,
+		group = groups[i];
+		m_tb = rep[OutlineBox(group), Table Box(1)] << get as matrix;
+
+		times = m_tb[0, 1];                 // tempi
+		surv = m_tb[0, 2] * 100;            // sopravvivenza (%)
+		se = m_tb[0, 4] * 100;              // errore standard (%)
+
+		surv_interp = Step(steps, times, surv);
+		se_interp   = Step(steps, times, se);
+		
+		// Calcolo intervalli di confidenza 95%
+		ci_inf = surv_interp - (se_interp * 1.96);
+		ci_sup = surv_interp + (se_interp * 1.96);
+		
+		// Costruisci colonne
+		combined = {};
+		For(j = 1, j <= N Items(surv_interp), j++,
+			Insert Into(combined, Char(Round(surv_interp[j], 2)) || "% (" || Char(Round(ci_inf[j], 2)) || "-" || Char(Round(ci_sup[j], 2)) || ")")
+		);
+
+		tb_results << Append(String Col Box(Char(group), combined));
+	);
+
+	// Inserisci nel report
+	pb = Panel Box("t-years Overall Survival (95% Confidence Interval)", tb_results);
+	rep[List Box(2)] << Append(pb);
+	rep[List Box(2)] << Append(Spacer Box(Size(0, 10)));
+);
+
+
+// Applica a tutte le piattaforme aperte
+cur_rep = Current Report();
+If(Is Empty(cur_rep),
+	Throw("Nessuna piattaforma aperta");
+);
+
+ob_refs = cur_rep << XPath("//OutlineBox[@helpKey='Surv']");
+If(N Items(ob_refs) == 0,
+	Throw("Nessuna piattaforma di sopravvivenza trovata");
+);
+
+Try(
+	For Each({ob_ref}, ob_refs,
+		platform_ref = ob_ref << get scriptable object;
+		add_survival_table(platform_ref);
+	),
+	Throw(Char(exception_msg));
+);
