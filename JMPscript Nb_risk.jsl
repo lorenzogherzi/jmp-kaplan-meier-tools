@@ -1,0 +1,134 @@
+﻿/*""" Add NUMBER AT RISK table to Survival platform
+
+Author: Lorenzo GHERZI
+Creation Date: 2025-05-17
+Creation JMP Version: JMP Pro 18.2.0
+
+Description: Based on
+	https://community.jmp.com/t5/Discussions/Risk-Table-of-KM-plot-on-JMP/m-p/777716
+	
+"""*/
+
+
+Names Default To Here(1);
+
+ask_steps = function({}, {Default Local},
+	nw = New Window("Time to Event Steps", << Type("Modal Dialog"), << Return Result,
+		H List Box(
+			Panel Box("Time to Event Steps",
+				Lineup Box(N Col(2),
+					//Text Box("Survival Time column"),
+					//col_survival = Text Edit Box("Survival"),
+					//Text Box("Grouping Column"),
+					//col_grouping = Text Edit Box("Group index depriv"),
+					Text Box("Min Time"),
+					neb_min = Number Edit Box(0),
+					Text Box("Max Time"),
+					neb_max = Number Edit Box(60),
+					Text Box("Step Time"),
+					neb_step = Number Edit Box(12),
+					Text Box("Interpolate last"),
+					cb_interpolate = Check Box({""}, << Set All(1))
+				)
+			),
+			Spacer Box(Size(20, 0)),
+			Panel Box("Actions",
+				Button Box("OK"),
+				Button Box("Cancel")
+			)
+		)
+		, << Set Window Icon("Survival")
+	);
+	
+	If(nw["Button"] != 1,
+		Throw("Cancelled");
+	);
+	
+	min_t = nw["neb_min"];
+	max_t = nw["neb_max"];
+	step_t = nw["neb_step"];
+
+	If(Any(Is Missing(min_t), Is Missing(max_t), Is Missing(step_t)),
+		Throw("Steps not filled in");
+	);
+	
+	interpolate_last = N Items(nw["cb_interpolate"]);
+
+	return(Eval List({min_t, max_t, step_t, interpolate_last}));
+);
+
+add_risk_table = function({platform_ref, min_t, max_t, step_t, interpolate_last}, {Default Local},
+
+	rep = Report(platform_ref);
+	dt = platform_ref << Get Data Table;
+
+	// PARAMETRI DELLA PIATTAFORMA SOPRAVVIVENZA
+	ycol = "Survival (months)"; // Colonna tempo di sopravvivenza
+	grouping_col = "Cluster"; // Colonna di gruppo
+	
+	Summarize(dt, groups = by(Eval(grouping_col)));
+
+	steps = min_t::max_t::step_t;
+	vals = steps;
+	
+	For Each({group}, groups,
+		m_tb = rep[OutlineBox(group), Table Box(1)] << get as matrix;
+		
+		times = m_tb[0, 1];
+		atrisk = m_tb[0, N Cols(m_tb)];
+		cur_steps = Step(steps, times, atrisk); // Last one isn't assumed in this
+		
+		If(interpolate_last,
+			If(times[N Rows(times), 1] < max_t & Is Missing(cur_steps[N Cols(cur_steps)]),
+				cur_steps[N Cols(cur_steps)] = atrisk[N Rows(times), 1];
+			);			
+		);
+		vals = vals |/ cur_steps;
+	);
+
+
+	pb = Panel Box("Number at Risk", tb_results = Table Box(
+		String Col Box(Eval Insert("Nb at Risk (^ycol^)"), groups),
+	));
+
+
+	For(i = 1, i <= N Cols(vals), i++,
+		cur_vals = vals[0, i];
+		
+		title = Char(Remove From(cur_vals, 1)[1]);
+		
+		tb_results << Append(Number Col Box(title, cur_vals));
+	);
+
+	rep[List Box(2)] << Append(pb);
+	rep[List Box(2)] << Append(Spacer Box(Size(0, 10)));
+);
+
+
+
+cur_rep = Current Report();
+If(Is Empty(cur_rep),
+	Throw("Nessuna piattaforma aperta");
+);
+
+ob_refs = cur_rep << XPath("//OutlineBox[@helpKey='Surv']");
+
+If(N Items(ob_refs) == 0,
+	Throw("Nessuna piattaforma di sopravvivenza trovata");
+);
+
+Try(
+	{min_t, max_t, step_t, interpolate_last} = ask_steps();
+	
+	For Each({ob_ref}, ob_refs,
+		platform_ref = ob_ref << get scriptable object;
+
+		add_risk_table(platform_ref, min_t, max_t, step_t, interpolate_last);		
+	);
+
+,
+	Throw(char(exception_msg));
+);
+
+
+Write();
